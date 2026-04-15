@@ -1,5 +1,7 @@
 import axios from 'axios';
 import { genkit, z } from 'genkit';
+import { isMongooseConnected, Paper } from '../../db/index.js';
+import type { PaperSource } from '../../db/models/Paper.js';
 
 export type PaperMeta = {
   id: string;
@@ -10,6 +12,32 @@ export type PaperMeta = {
   authors?: string[];
   source?: 'arxiv' | 'semantic';
 };
+
+const ARXIV_SOURCE: PaperSource = 'arxiv';
+
+async function persistArxivPapers(papers: PaperMeta[]): Promise<void> {
+  if (!isMongooseConnected()) return;
+
+  const rows = papers.filter((p) => p.id && p.title && p.abstract && p.source === 'arxiv');
+  if (rows.length === 0) return;
+
+  await Paper.bulkWrite(
+    rows.map((p) => ({
+      updateOne: {
+        filter: { id: p.id },
+        update: {
+          $set: {
+            id: p.id,
+            title: p.title,
+            abstract: p.abstract,
+            source: ARXIV_SOURCE,
+          },
+        },
+        upsert: true,
+      },
+    })),
+  );
+}
 
 async function fetchArxiv(query: string, maxResults = 5): Promise<PaperMeta[]> {
   const q = encodeURIComponent(query);
@@ -22,15 +50,23 @@ async function fetchArxiv(query: string, maxResults = 5): Promise<PaperMeta[]> {
     const get = (tag: string) => {
       const re = new RegExp(`<${tag}>([\s\S]*?)<\/${tag}>`);
       const m = entry.match(re);
-      return m ? m[1].trim() : '';
+      const inner = m?.[1];
+      return inner !== undefined ? inner.trim() : '';
     };
     const id = get('id') || '';
     const title = get('title').replace(/\s+/g, ' ').trim();
     const abstract = get('summary').replace(/\s+/g, ' ').trim();
     const pdfMatch = entry.match(/<link rel="related" type="application\/pdf" href="([^"]+)"/i) || entry.match(/<link title="pdf" href="([^"]+)"/i);
-    const pdfUrl = pdfMatch ? pdfMatch[1] : undefined;
-    return { id, title, abstract, url: id, pdfUrl, source: 'arxiv' as const };
+    const pdfHref = pdfMatch?.[1];
+    const base: PaperMeta = { id, title, abstract, url: id, source: 'arxiv' };
+    return pdfHref !== undefined ? { ...base, pdfUrl: pdfHref } : base;
   });
+
+  try {
+    await persistArxivPapers(papers);
+  } catch (err: unknown) {
+    console.error('persistArxivPapers:', err instanceof Error ? err.message : err);
+  }
 
   return papers;
 }
@@ -85,8 +121,8 @@ export const fetcherFlow = kit.defineFlow(
     inputSchema: FetcherInput,
     outputSchema: FetcherOutput,
   },
-  async (input: { query: string; maxResults?: number }) => {
-    const papers = await fetchPapers(input.query, input.maxResults || 5);
+  async (input: z.infer<typeof FetcherInput>) => {
+    const papers = await fetchPapers(input.query, input.maxResults ?? 5);
     return papers;
   },
 );

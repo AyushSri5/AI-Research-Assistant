@@ -1,12 +1,15 @@
 /** In-process pipeline (no A2A). The default app entry (`src/index.ts`) uses Genkit flows behind @a2a-js/sdk and an A2A client orchestrator instead. */
 import express from 'express';
 import cors from 'cors';
+import { connectMongooseIfConfigured } from '../../db/index.js';
 import { fetchPapers } from '../fetcher/index.js';
 import summarizer from '../summarizer/index.js';
 import critic from '../critic/index.js';
 import planner from '../planner/index.js';
 
 export async function startHost(port = Number(process.env.PORT) || 3000) {
+  await connectMongooseIfConfigured();
+
   const app = express();
   app.use(cors());
   app.use(express.json());

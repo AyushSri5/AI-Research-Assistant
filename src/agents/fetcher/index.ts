@@ -1,7 +1,6 @@
 import axios from 'axios';
 import { genkit, z } from 'genkit';
-import { isMongooseConnected, Paper } from '../../db/index.js';
-import type { PaperSource } from '../../db/models/Paper.js';
+import { isMongoConnected, papersCollection } from '../../db/index.js';
 
 export type PaperMeta = {
   id: string;
@@ -13,15 +12,14 @@ export type PaperMeta = {
   source?: 'arxiv' | 'semantic';
 };
 
-const ARXIV_SOURCE: PaperSource = 'arxiv';
-
 async function persistArxivPapers(papers: PaperMeta[]): Promise<void> {
-  if (!isMongooseConnected()) return;
+  if (!isMongoConnected()) return;
 
   const rows = papers.filter((p) => p.id && p.title && p.abstract && p.source === 'arxiv');
   if (rows.length === 0) return;
 
-  await Paper.bulkWrite(
+  const col = papersCollection();
+  await col.bulkWrite(
     rows.map((p) => ({
       updateOne: {
         filter: { id: p.id },
@@ -30,12 +28,13 @@ async function persistArxivPapers(papers: PaperMeta[]): Promise<void> {
             id: p.id,
             title: p.title,
             abstract: p.abstract,
-            source: ARXIV_SOURCE,
+            source: 'arxiv' as const,
           },
         },
         upsert: true,
       },
     })),
+    { ordered: false },
   );
 }
 
@@ -48,7 +47,9 @@ async function fetchArxiv(query: string, maxResults = 5): Promise<PaperMeta[]> {
   const entries = data.split('<entry>').slice(1);
   const papers: PaperMeta[] = entries.map((entry) => {
     const get = (tag: string) => {
-      const re = new RegExp(`<${tag}>([\s\S]*?)<\/${tag}>`);
+      // RegExp is constructed from a string, so use `\\s` / `\\S` to reach `\s` / `\S` in the regex engine.
+      // Also: no need to escape `/` here; the XML actually contains `</tag>`, not `<\/tag>`.
+      const re = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i');
       const m = entry.match(re);
       const inner = m?.[1];
       return inner !== undefined ? inner.trim() : '';
@@ -61,6 +62,7 @@ async function fetchArxiv(query: string, maxResults = 5): Promise<PaperMeta[]> {
     const base: PaperMeta = { id, title, abstract, url: id, source: 'arxiv' };
     return pdfHref !== undefined ? { ...base, pdfUrl: pdfHref } : base;
   });
+  console.log("Fetcher Agent",papers);
 
   try {
     await persistArxivPapers(papers);

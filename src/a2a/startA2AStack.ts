@@ -1,6 +1,6 @@
 import express from 'express';
 import cors from 'cors';
-import { connectMongooseIfConfigured } from '../db/index.js';
+import { connectMongoIfConfigured } from '../db/index.js';
 import { startResearchA2AServers } from './researchA2AServers.js';
 import { runResearchPipelineA2A } from './orchestratorClient.js';
 import { defaultEndpoints } from './config.js';
@@ -19,7 +19,7 @@ function listenMain(app: express.Application, port: number): Promise<void> {
 export async function startA2AStack(port = Number(process.env.PORT) || 3000): Promise<void> {
   process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
 
-  await connectMongooseIfConfigured();
+  await connectMongoIfConfigured();
 
   await startResearchA2AServers();
   const endpoints = defaultEndpoints();
